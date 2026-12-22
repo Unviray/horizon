@@ -313,7 +313,7 @@ impl Launcher {
         };
         match play_press(
             ready,
-            if horizon_launcher::developer_offline::selected() {
+            if !java || horizon_launcher::developer_offline::selected() {
                 Some(true)
             } else {
                 self.owner

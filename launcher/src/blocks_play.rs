@@ -142,7 +142,7 @@ impl Launcher {
                 &[("version", &version)],
             ),
             Some(false) => trf(
-                "Not prepared. Sign in with the Microsoft account that owns Minecraft {version} first.",
+                "Not prepared. Use your own Minecraft {version} install, or sign in with a Microsoft account to download it from Mojang.",
                 &[("version", &version)],
             ),
             None => backend::resources_summary(prepared, !silent, &version),
@@ -201,12 +201,14 @@ impl Launcher {
                         cx.notify();
                     })),
                 ),
-            Some(false) => div().child(microsoft::sign_in_button("prepare-sign-in", &t).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.sign_in_to_play();
-                    cx.notify();
-                }),
-            )),
+            Some(false) => div().flex().gap(px(8.)).child(prepare).child(
+                microsoft::sign_in_button("prepare-sign-in", &t).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.sign_in_to_play();
+                        cx.notify();
+                    },
+                )),
+            ),
             None => div().child(prepare),
         };
         let owner = self.owner == Some(true);
@@ -280,14 +282,15 @@ impl Launcher {
         // Sign in with Microsoft and says Offline itself.
         if !t.glass {
             if self.owner == Some(false) {
+                let note = if java.is_some() {
+                    tr(account::NEEDS_OWNER)
+                } else {
+                    tr("No Microsoft account signed in: plays offline (singleplayer, LAN, and offline-mode servers)")
+                };
                 rows = rows.child(index_row(
                     5,
                     tr("Microsoft account"),
-                    Some(
-                        div()
-                            .child(format!("{}.", tr(account::NEEDS_OWNER)))
-                            .into_any_element(),
-                    ),
+                    Some(div().child(format!("{note}.")).into_any_element()),
                     Some(
                         microsoft::sign_in_button("gate-sign-in", &t)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

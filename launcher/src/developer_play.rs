@@ -25,11 +25,18 @@ pub(crate) struct Ready {
     pub(crate) run: Option<String>,
 }
 
-/// The game's command for `plan` with the owner gate's `session`; what the window shows and
+/// Session outcome passed from the launch worker to [`command`].
+pub(crate) enum Session {
+    Owner(account::GameSession),
+    Offline { reason: Option<String> },
+    DeveloperOffline,
+}
+
+/// The game's command for `plan` with the resolved `session`; what the window shows and
 /// keeps goes in `found`. An error is what the window says instead of starting.
 pub(crate) fn command(
     plan: Plan,
-    session: std::result::Result<Option<account::GameSession>, account::NoOwner>,
+    session: Session,
     found: &mut PlayFound,
 ) -> Result<Ready, String> {
     let Plan {
@@ -40,38 +47,35 @@ pub(crate) fn command(
         quick_play,
     } = plan;
     let mut cmd = backend::client_command(&tag);
-    let pass = match session {
-        Ok(pass) => pass,
-        Err(refused) => {
-            // A keyring that didn't answer isn't a missing owner (#12179).
-            if refused.keyring.is_none() {
-                found.owner = Some(false);
+    match session {
+        Session::Owner(account::GameSession {
+            file,
+            offline,
+            env,
+            recheck,
+        }) => {
+            found.owner = Some(true);
+            found.recheck = recheck;
+            if let Some(file) = file {
+                cmd.arg("--session-file").arg(file);
             }
-            return Err(refused.in_window());
+            cmd.envs(env);
+            // Still play, offline, and say why.
+            found.notice = match offline {
+                Some(e) => Some(trf("Playing offline: {reason}", &[("reason", &e)])),
+                None => account::take_unsaved(),
+            };
         }
-    };
-    if let Some(account::GameSession {
-        file,
-        offline,
-        env,
-        recheck,
-    }) = pass
-    {
-        found.owner = Some(true);
-        found.recheck = recheck;
-        if let Some(file) = file {
-            cmd.arg("--session-file").arg(file);
+        Session::Offline { reason } => {
+            cmd.env_remove("HORIZON_SESSION_FILE")
+                .env_remove("HORIZON_ACCOUNT_SESSIONS");
+            found.notice = reason.map(|why| trf("Playing offline: {reason}", &[("reason", &why)]));
         }
-        cmd.envs(env);
-        // Still play, offline, and say why.
-        found.notice = match offline {
-            Some(e) => Some(format!("Playing offline: {e}")),
-            None => account::take_unsaved(),
-        };
-    } else {
-        horizon_launcher::developer_offline::require_capability(&tag)?;
-        horizon_launcher::developer_offline::mark(&mut cmd);
-        found.notice = Some(tr(horizon_launcher::developer_offline::NOTICE).into());
+        Session::DeveloperOffline => {
+            horizon_launcher::developer_offline::require_capability(&tag)?;
+            horizon_launcher::developer_offline::mark(&mut cmd);
+            found.notice = Some(tr(horizon_launcher::developer_offline::NOTICE).into());
+        }
     }
     let instance = match (&pack, instance_id.as_deref()) {
         (Some(work), _) => instances::pack_for_launch(work),
@@ -133,11 +137,10 @@ pub(crate) fn command(
 mod tests {
     use super::*;
 
-    /// A refused sign-in makes no command, so the caller never prepares one: preparation is
-    /// what announces the game starting, and on refusal the failed sign-in stays the last step
-    /// in both the log and the window.
+    /// An offline session passes session setup without claiming ownership or opening the sign-in
+    /// gate, preserving an explicit offline reason when a signed-in account could not be used.
     #[test]
-    fn a_refused_session_never_prepares_a_command() {
+    fn offline_session_proceeds_without_marking_owner() {
         let mut found = PlayFound::default();
         let plan = Plan {
             tag: "nightly-2026-11-19".into(),
@@ -146,8 +149,20 @@ mod tests {
             joining: None,
             quick_play: None,
         };
-        let ready = command(plan, Err(Default::default()), &mut found);
-        assert!(ready.is_err(), "a refused session must not start the game");
-        assert_eq!(found.owner, Some(false));
+        let err = command(
+            plan,
+            Session::Offline {
+                reason: Some("no account".into()),
+            },
+            &mut found,
+        )
+        .err()
+        .expect("missing instance should fail after session setup");
+        assert_eq!(
+            err,
+            tr("This instance no longer exists. Choose another instance to play.")
+        );
+        assert_eq!(found.owner, None);
+        assert_eq!(found.notice.as_deref(), Some("Playing offline: no account"));
     }
 }

@@ -921,18 +921,18 @@ impl Launcher {
             );
             let session = if horizon_launcher::developer_offline::enabled(&tag) {
                 steps.end_with("offline");
-                Ok(None)
+                developer_play::Session::DeveloperOffline
             } else {
-                let result = account::session_for_game(&backend::game_home()).map(Some);
-                match &result {
-                    Ok(_) => steps.end(),
-                    Err(refused) => steps.fail(if refused.keyring.is_some() {
-                        backend::PlayStepFailure::Keyring
-                    } else {
-                        backend::PlayStepFailure::Account
-                    }),
+                match account::session_for_horizon(&backend::game_home()) {
+                    account::LaunchSession::Owner(session) => {
+                        steps.end();
+                        developer_play::Session::Owner(session)
+                    }
+                    account::LaunchSession::Offline { reason } => {
+                        steps.end_with("offline");
+                        developer_play::Session::Offline { reason }
+                    }
                 }
-                result
             };
             let prepared = developer_play::command(plan, session, &mut found).and_then(|ready| {
                 let developer_play::Ready {

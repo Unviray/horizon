@@ -3088,19 +3088,49 @@ pub struct GameSession {
     pub recheck: Option<String>,
 }
 
+/// Whether a Horizon launch uses a signed-in owner's session or plays offline without one
+/// (singleplayer, LAN, and offline-mode servers).
+#[derive(Debug)]
+pub enum LaunchSession {
+    Owner(GameSession),
+    Offline { reason: Option<String> },
+}
+
 /// The owner gate for the game about to start, then the selected account's session in a file
 /// for it, and the other accounts' for its splitscreen players.
 pub fn session_for_game(game_home: &Path) -> Result<GameSession, NoOwner> {
     let mut accounts = Accounts::load();
+    session_for_game_with(game_home, &mut accounts)
+}
+
+/// Uses the signed-in Microsoft account when one can play, or falls back to an offline launch
+/// without contacting Microsoft or the keychain when no account is configured.
+pub fn session_for_horizon(game_home: &Path) -> LaunchSession {
+    let mut accounts = Accounts::load();
+    if accounts.accounts.is_empty() {
+        return LaunchSession::Offline { reason: None };
+    }
+    match session_for_game_with(game_home, &mut accounts) {
+        Ok(session) => LaunchSession::Owner(session),
+        Err(refused) => LaunchSession::Offline {
+            reason: Some(refused.to_string()),
+        },
+    }
+}
+
+fn session_for_game_with(
+    game_home: &Path,
+    accounts: &mut Accounts,
+) -> Result<GameSession, NoOwner> {
     let pass = launch_for_game(
         &Endpoints::live(),
         client_id().as_deref(),
         store(),
-        &mut accounts,
+        accounts,
     )?;
     let env = split_sessions(
         game_home,
-        &mut accounts,
+        accounts,
         pass.session.as_ref().map(|(a, _)| a.uuid.as_str()),
     );
     if let Err(e) = accounts.save_renewed() {

@@ -325,9 +325,9 @@ impl Launcher {
                         ("when", &last_played(when)),
                     ],
                 ),
-                // Signed out, the button says "Sign in to play": the line says the same.
-                None if self.owner == Some(false)
-                    && !horizon_launcher::developer_offline::selected() =>
+                // Signed out on a Java instance, the button asks to sign in.
+                None if self.selected_instance().is_some_and(|i| i.java.is_some())
+                    && self.owner == Some(false) =>
                 {
                     tr("You haven't played this one yet. Sign in to start.").into()
                 }
@@ -729,7 +729,8 @@ impl Launcher {
                 )
             }
             None => {
-                let owner = if horizon_launcher::developer_offline::selected() {
+                let is_java = self.selected_instance().is_some_and(|i| i.java.is_some());
+                let owner = if !is_java || horizon_launcher::developer_offline::selected() {
                     Some(true)
                 } else {
                     self.owner

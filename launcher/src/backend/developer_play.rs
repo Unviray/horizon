@@ -18,43 +18,42 @@ pub fn client_as_with_recheck(
     }
     let sign_in_step = PlayStepTimer::start("reading the sign-in");
     let hint = |refused: String| format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT));
+    enum StartSession {
+        DeveloperOffline,
+        Owner(account::GameSession),
+        Offline { reason: Option<String> },
+    }
     let session = if crate::developer_offline::enabled(tag) && who.is_none() {
         match crate::developer_offline::require_capability(tag) {
             Ok(()) => {
                 sign_in_step.done_with("offline");
-                None
+                StartSession::DeveloperOffline
             }
             Err(e) => {
                 sign_in_step.failed(PlayStepFailure::Unavailable);
                 return Err(e);
             }
         }
-    } else {
-        let session = match who {
-            None => account::session_for_game(&game_home()).map_err(|refused| {
-                let category = if refused.keyring.is_some() {
-                    PlayStepFailure::Keyring
-                } else {
-                    PlayStepFailure::Account
-                };
-                // A keyring that didn't answer isn't a missing sign-in (#12179).
-                let msg = match refused.keyring {
-                    Some(why) => why,
-                    None => hint(refused.to_string()),
-                };
-                (category, msg)
-            }),
-            Some(who) => account::session_for_game_as(&game_home(), who)
-                .map_err(|refused| (PlayStepFailure::Account, hint(refused))),
-        };
-        match session {
+    } else if let Some(who) = who {
+        match account::session_for_game_as(&game_home(), who) {
             Ok(session) => {
                 sign_in_step.done();
-                Some(session)
+                StartSession::Owner(session)
             }
-            Err((category, msg)) => {
-                sign_in_step.failed(category);
-                return Err(msg);
+            Err(refused) => {
+                sign_in_step.failed(PlayStepFailure::Account);
+                return Err(hint(refused));
+            }
+        }
+    } else {
+        match account::session_for_horizon(&game_home()) {
+            account::LaunchSession::Owner(session) => {
+                sign_in_step.done();
+                StartSession::Owner(session)
+            }
+            account::LaunchSession::Offline { reason } => {
+                sign_in_step.done_with("offline");
+                StartSession::Offline { reason }
             }
         }
     };
@@ -73,21 +72,41 @@ pub fn client_as_with_recheck(
     index_step.done();
     let mut cmd = client_command(tag);
     let mut recheck = None;
-    if let Some(session) = session {
-        recheck = session.recheck;
-        if let Some(file) = session.file {
-            cmd.arg("--session-file").arg(file);
+    match session {
+        StartSession::Owner(session) => {
+            recheck = session.recheck;
+            if let Some(file) = session.file {
+                cmd.arg("--session-file").arg(file);
+            }
+            cmd.envs(session.env);
+            if let Some(e) = session.offline {
+                eprintln!(
+                    "{}",
+                    crate::i18n::trf("Playing offline: {reason}", &[("reason", &e)])
+                );
+            }
+            if let Some(e) = account::take_unsaved() {
+                eprintln!("{e}");
+            }
         }
-        cmd.envs(session.env);
-        if let Some(e) = session.offline {
-            eprintln!("Playing offline: {e}");
+        StartSession::Offline { reason } => {
+            cmd.env_remove("HORIZON_SESSION_FILE")
+                .env_remove("HORIZON_ACCOUNT_SESSIONS");
+            match reason {
+                Some(why) => eprintln!(
+                    "{}",
+                    crate::i18n::trf("Playing offline: {reason}", &[("reason", &why)])
+                ),
+                None => eprintln!(
+                    "{}",
+                    crate::i18n::tr("Playing offline: no Microsoft account signed in.")
+                ),
+            }
         }
-        if let Some(e) = account::take_unsaved() {
-            eprintln!("{e}");
+        StartSession::DeveloperOffline => {
+            crate::developer_offline::mark(&mut cmd);
+            eprintln!("{}", crate::i18n::tr(crate::developer_offline::NOTICE));
         }
-    } else {
-        crate::developer_offline::mark(&mut cmd);
-        eprintln!("{}", crate::i18n::tr(crate::developer_offline::NOTICE));
     }
     append_game_args(&mut cmd);
     Ok((cmd, recheck))

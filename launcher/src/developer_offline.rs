@@ -193,8 +193,14 @@ mod tests {
             assert!(!enabled(&tag));
             let error = crate::backend::client_as(&tag, None).unwrap_err();
             assert!(
-                error.contains(crate::i18n::tr(crate::backend::SIGN_IN_HINT)),
+                !error.contains(crate::i18n::tr(crate::backend::SIGN_IN_HINT)),
                 "{error}"
+            );
+            assert_eq!(error, crate::backend::need_prepared(&tag).unwrap_err());
+            let explicit = crate::backend::client_as(&tag, Some("missing")).unwrap_err();
+            assert!(
+                explicit.contains(crate::i18n::tr(crate::backend::SIGN_IN_HINT)),
+                "{explicit}"
             );
             return;
         }

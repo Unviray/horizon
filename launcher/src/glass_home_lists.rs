@@ -402,9 +402,10 @@ impl Launcher {
             36.,
             &t,
         );
-        // Signed out, Join signs in first, as Play does; otherwise a dimmed Join says why.
-        let signed_out =
-            self.owner == Some(false) && !horizon_launcher::developer_offline::selected();
+        // Signed out on a Java instance, Join signs in first; otherwise a dimmed Join says why.
+        let signed_out = self.selected_instance().is_some_and(|i| i.java.is_some())
+            && self.owner == Some(false)
+            && !horizon_launcher::developer_offline::selected();
         let join = if signed_out && !offline {
             join.tooltip(ui::tip(tr("Sign in to join")))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

@@ -2168,8 +2168,9 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                 }));
             } else if accounts.accounts.is_empty() {
                 println!(
-                    "No Microsoft account signed in. Play needs one that owns Minecraft: Java \
-                     Edition: horizon-launcher account sign-in"
+                    "No Microsoft account signed in. Horizon plays offline without one; sign in \
+                     for online servers, Java Edition, or downloading from Mojang: \
+                     horizon-launcher account sign-in"
                 );
             } else {
                 for a in &accounts.accounts {
